@@ -1,84 +1,69 @@
 import requests
-from django.http import HttpResponse
+from django.http import JsonResponse
 
-API_KEY = "38f6e44a3b1e4074806879b9ed0f7631"   # 🔥 replace with your real API key
+API_KEY = "51a69360783e456a9c507ab590cd93d1"
 
 def search_recipes(request):
+    # 1. Get ingredients from URL
     query = request.GET.get('ingredients', '')
 
-    # 🔴 check empty input
+    # 2. If no input
     if not query:
-        return HttpResponse("<h2>Please provide ingredients</h2>")
+        return JsonResponse({"error": "Please provide ingredients"}, status=400)
 
-    # =========================
-    # 🔥 CALL MAIN API
-    # =========================
+    # 3. Call Spoonacular API
     url = f"https://api.spoonacular.com/recipes/findByIngredients?ingredients={query}&number=5&apiKey={API_KEY}"
-
     response = requests.get(url)
 
     if response.status_code != 200:
-        return HttpResponse("<h2>Error fetching recipes</h2>")
+        return JsonResponse({
+            "error": "API failed",
+            "status_code": response.status_code,
+            "response": response.text
+        }, status=500)
 
     data = response.json()
 
-    # =========================
-    # 🔥 FILTER LOGIC
-    # =========================
-    exact_results = []
-    near_results = []
-    all_results = []
+    # 4. Prepare result lists
+    exact_recipes = []
+    near_recipes = []
+    all_recipes = []
 
+    # 5. Loop recipes
     for item in data:
-        missed = item.get("missedIngredientCount")
-
-        recipe_data = {
-            "id": item.get("id"),   # 🔥 IMPORTANT (needed for details API)
+        recipe = {
+            "id": item.get("id"),
             "name": item.get("title"),
             "image": item.get("image"),
-            "missed": missed,
-            "used": item.get("usedIngredientCount")
+            "used": item.get("usedIngredientCount"),
+            "missed": item.get("missedIngredientCount")
         }
 
-        all_results.append(recipe_data)
+        all_recipes.append(recipe)
 
-        if missed == 0:
-            exact_results.append(recipe_data)
-        elif missed <= 2:
-            near_results.append(recipe_data)
+        if recipe["missed"] == 0:
+            exact_recipes.append(recipe)
+        elif recipe["missed"] <= 2:
+            near_recipes.append(recipe)
 
-    # =========================
-    # 🔥 CHOOSE BEST RESULTS
-    # =========================
-    if exact_results:
-        final_results = exact_results
-        message = "<h3>🍳 Showing recipes you can cook now</h3>"
-    elif near_results:
-        final_results = near_results
-        message = "<h3>⚠️ Showing near recipes (few ingredients missing)</h3>"
+    # 6. Choose best recipes
+    if exact_recipes:
+        selected = exact_recipes
+    elif near_recipes:
+        selected = near_recipes
     else:
-        final_results = all_results
-        message = "<h3>😃 Showing all possible recipes</h3>"
+        selected = all_recipes
 
-    # =========================
-    # 🔴 still empty
-    # =========================
-    if not final_results:
-        return HttpResponse("<h2>No recipes found</h2>")
+    # 7. If nothing found
+    if not selected:
+        return JsonResponse([], safe=False)
 
-    # =========================
-    # 🔥 DISPLAY HTML
-    # =========================
-    html = "<h1>🍲 Recipe Results</h1>"
-    html += message
+    final_data = []
 
-    # =========================
-    # 🔥 LOOP RECIPES
-    # =========================
-    for item in final_results:
-        recipe_id = item.get("id")
+    # 8. Get details for each recipe
+    for item in selected:
+        recipe_id = item["id"]
 
-        # 🔥 CALL DETAILS API
         details_url = f"https://api.spoonacular.com/recipes/{recipe_id}/information?apiKey={API_KEY}"
         details_response = requests.get(details_url)
 
@@ -86,37 +71,24 @@ def search_recipes(request):
         instructions = "No instructions available"
 
         if details_response.status_code == 200:
-            details_data = details_response.json()
+            details = details_response.json()
 
-            # get ingredients
+            # ingredients list
             ingredients_list = [
-                ing["original"] for ing in details_data.get("extendedIngredients", [])
+                ing["original"] for ing in details.get("extendedIngredients", [])
             ]
 
-            # get instructions
-            instructions = details_data.get("instructions", "No instructions available")
+            # instructions
+            instructions = details.get("instructions", "No instructions available")
 
-        # =========================
-        # 🔥 SHOW DATA
-        # =========================
-        html += f"<h2>{item['name']}</h2>"
+        final_data.append({
+            "name": item["name"],
+            "image": item["image"],
+            "used": item["used"],
+            "missed": item["missed"],
+            "ingredients": ingredients_list,
+            "instructions": instructions
+        })
 
-        if item.get("image"):
-            html += f"<img src='{item['image']}' width='250'><br>"
-
-        html += f"<p><b>Used Ingredients:</b> {item['used']}</p>"
-        html += f"<p><b>Missing Ingredients:</b> {item['missed']}</p>"
-
-        # 🔥 Ingredients list
-        html += "<h4>🧂 Ingredients:</h4><ul>"
-        for ing in ingredients_list:
-            html += f"<li>{ing}</li>"
-        html += "</ul>"
-
-        # 🔥 Instructions
-        html += "<h4>👩‍🍳 Instructions:</h4>"
-        html += f"<p>{instructions}</p>"
-
-        html += "<hr>"
-
-    return HttpResponse(html)
+    # 9. Return JSON (IMPORTANT)
+    return JsonResponse(final_data, safe=False)
